@@ -14,7 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-#import pytest
+import pytest
 import click
 import xarray as xr
 import numpy as np
@@ -22,7 +22,7 @@ import pandas as pd
 import logging
 from pathlib import Path
 
-from mopper.mop_utils import (check_timestamp, get_cmorname,
+from mopper.mop_utils import (check_timestamp, get_files, get_cmorname,
     define_attrs, check_time_bnds)
 
 
@@ -110,6 +110,27 @@ def test_check_timestamp(caplog):
     with ctx2:
         out9 = check_timestamp(files)
     assert out9 == files
+
+
+@pytest.mark.parametrize('labels', [
+    ('first', 'second'),
+    ('1983jan', '1983feb'),
+    ('pm1983jan', 'pm1983feb'),
+])
+def test_get_files_falls_back_to_time_axis(ctx, tmp_path, monkeypatch, labels):
+    monkeypatch.chdir(tmp_path)
+    pattern = './**/tas_*.nc'
+    ctx.obj.update(infile=pattern, vin=['tas'], table='A1hr', filename='out.nc',
+                   sel_start='198302170900', sel_end='198302171200')
+    # Include a valid timestamp so a partial filename match cannot mask missing data.
+    paths = [Path(f'tas_{label}.nc') for label in (*labels, '19830217T1200')]
+    times = pd.to_datetime(['1983-01-17 12:00', '1983-02-17 09:00', '1983-02-17 12:00'])
+    for path, time in zip(paths, times):
+        xr.Dataset({'tas': ('time', [1.0])}, coords={'time': [time]}).to_netcdf(path)
+
+    with ctx:
+        selected = get_files()[pattern]['files']
+    assert set(selected) == set(paths[1:])
 
 
 def test_get_cmorname(caplog):
