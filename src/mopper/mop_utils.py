@@ -162,7 +162,7 @@ def get_files(ctx):
             try:
                 v['files'] = check_timestamp(paths)
             except Exception as e:
-                var_log.debug("get_files: using timestamp failed trying timeaxis")
+                var_log.debug("Checking time axis after timestamp check failed (%s)", e)
                 v['files'] = check_timeaxis(paths, v['tdim'])
         path_vars[pat] = v
         if path_vars[pat]['files'] == []:
@@ -307,8 +307,9 @@ def check_timestamp(ctx, all_files):
     """This function tries to guess the time coverage of a file based on its timestamp
     and return the files in range.
 
-    Tries to detect timestamp in fileame by breaking it at [., _] and 
-    matching possible date patterns.
+    Tries to detect a timestamp in the filename by splitting at [., _] and
+    matching possible date patterns. Raise ValueError if a timestamp cannot
+    be parsed so get_files can check the time axis for the entire pattern.
 
     Parameters
     ----------
@@ -348,11 +349,10 @@ def check_timestamp(ctx, all_files):
             dummy = inf.split("_")
             var_log.debug(f"dummy: {dummy}")
             for d in reversed(dummy):
-                pattern = [x for x in rdates if re.search(x, d)]
-                if pattern != []:
-                    break 
-            if pattern == []:
-                var_log.error(f"couldn't find timestamp for {infile}")
+                if any(re.search(x, d) for x in rdates):
+                    break
+            else:
+                raise ValueError(f"Couldn't find timestamp for {infile}")
             tstamp = d.replace('-','')
             # to take into acocunt 3-5 hourly files from UM
             if tstamp[0:2] in ['p7', 'p8']:
@@ -362,9 +362,10 @@ def check_timestamp(ctx, all_files):
             hhmm = ''
             if 'T' in tstamp:
                 tstamp, hhmm = tstamp.split('T')
-            # if tstamp start with number assume is date
-            if not tstamp[0].isdigit():
-                tstamp = re.sub("\\D", "", tstamp)
+            # Strip a prefix like 'pd', but don't turn 'pm1983jan' into '1983'.
+            tstamp = re.sub(r"^\D+", "", tstamp)
+            if not tstamp.isdigit():
+                raise ValueError(f"Couldn't parse timestamp for {infile}")
             tlen = len(tstamp)
             if tlen != 8:
                 if tlen in [3, 5, 7] :
@@ -436,10 +437,10 @@ def check_timeaxis(ctx, all_files, tdim):
             # in all the files
             if tdim not in ds.dims:
                 continue
-            # get first and last values as date string
-            tmin = ds[tdim][0].dt.strftime('%4Y%m%d%H%M')
-            tmax = ds[tdim][-1].dt.strftime('%4Y%m%d%H%M')
-            var_log.debug(f"tmin, tmax from time dim: {str(tmin.values)}, {str(tmax.values)}")
+            # Keep four-digit years on platforms without strftime's %4Y.
+            tmin = ds[tdim][0].dt.strftime('%Y%m%d%H%M').item().zfill(12)
+            tmax = ds[tdim][-1].dt.strftime('%Y%m%d%H%M').item().zfill(12)
+            var_log.debug(f"tmin, tmax from time dim: {tmin}, {tmax}")
             if not(tmin > tend or tmax < tstart):
                 inrange_files.append(input_file)
             del ds
